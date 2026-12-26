@@ -5,6 +5,7 @@ import dotenv from 'dotenv'
 import pool from './config/db.js'
 import authRoutes from './routes/authRoutes.js'
 import authMiddleware from './middleware/authMiddleware.js'
+import monitorRoutes from './routes/monitorRoutes.js'
 
 dotenv.config()
 
@@ -16,6 +17,7 @@ app.use(express.json())
 
 //Routes
 app.use('/api/auth', authRoutes)
+app.use('/api/monitors', monitorRoutes)
 
 // Health check route
 app.get('/api/health', (req, res) => {
