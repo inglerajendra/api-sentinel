@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   CheckCircle2,
@@ -10,46 +10,14 @@ import {
   Globe,
   Pencil,
   Trash2,
+  Loader2,
 } from "lucide-react";
-
-const initialMonitors = [
-  {
-    id: 1,
-    name: "Users API",
-    endpoint: "https://api.example.com/users",
-    method: "GET",
-    status: "Operational",
-    responseTime: "124 ms",
-    interval: "5 minutes",
-  },
-  {
-    id: 2,
-    name: "Payment API",
-    endpoint: "https://api.example.com/payments",
-    method: "GET",
-    status: "Degraded",
-    responseTime: "890 ms",
-    interval: "5 minutes",
-  },
-  {
-    id: 3,
-    name: "Auth API",
-    endpoint: "https://api.example.com/auth",
-    method: "GET",
-    status: "Operational",
-    responseTime: "98 ms",
-    interval: "1 minute",
-  },
-  {
-    id: 4,
-    name: "Notification API",
-    endpoint: "https://api.example.com/notifications",
-    method: "GET",
-    status: "Down",
-    responseTime: "Timeout",
-    interval: "10 minutes",
-  },
-];
+import {
+  getMonitors,
+  createMonitor,
+  updateMonitor,
+  deleteMonitor,
+} from "../services/monitorService";
 
 const statusStyles = {
   Operational: "bg-emerald-500/10 text-emerald-400",
@@ -58,6 +26,8 @@ const statusStyles = {
   Pending: "bg-slate-500/10 text-slate-400",
 };
 
+const standardIntervalOptions = ["1 minute", "5 minutes", "10 minutes"];
+
 const initialFormState = {
   name: "",
   endpoint: "",
@@ -65,21 +35,103 @@ const initialFormState = {
   interval: "1 minute",
 };
 
-const createMonitorId = () =>
-  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+const formatInterval = (intervalMinutes) => {
+  const minutes = Number(intervalMinutes);
+
+  if (!Number.isInteger(minutes) || minutes <= 0) {
+    return "5 minutes";
+  }
+
+  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+};
+
+const parseIntervalMinutes = (intervalText) => {
+  const minutes = Number.parseInt(intervalText, 10);
+  return Number.isInteger(minutes) && minutes > 0 ? minutes : 5;
+};
+
+const mapMonitorFromApi = (monitor) => ({
+  ...monitor,
+  status: "Pending",
+  responseTime: "Not checked",
+  interval: formatInterval(monitor.interval_minutes),
+});
+
+const loadMonitorsFromApi = async () => {
+  const data = await getMonitors();
+  return Array.isArray(data?.monitors)
+    ? data.monitors.map(mapMonitorFromApi)
+    : [];
+};
 
 const Monitors = () => {
-  const [monitors, setMonitors] = useState(initialMonitors);
+  const [monitors, setMonitors] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingMonitorId, setEditingMonitorId] = useState(null);
   const [formData, setFormData] = useState(initialFormState);
   const [formError, setFormError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
   const [monitorToDelete, setMonitorToDelete] = useState(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const isEditMode = editingMonitorId !== null;
+
+  const fetchMonitors = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const fetchedMonitors = await loadMonitorsFromApi();
+      setMonitors(fetchedMonitors);
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Failed to load monitors. Please try again.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadInitialMonitors = async () => {
+      try {
+        const fetchedMonitors = await loadMonitorsFromApi();
+
+        if (!isMounted) {
+          return;
+        }
+
+        setMonitors(fetchedMonitors);
+        setError("");
+      } catch (err) {
+        if (!isMounted) {
+          return;
+        }
+
+        setError(
+          err.response?.data?.message ||
+            "Failed to load monitors. Please try again.",
+        );
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadInitialMonitors();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isModalOpen && !monitorToDelete) {
@@ -91,9 +143,10 @@ const Monitors = () => {
         return;
       }
 
-      if (monitorToDelete) {
+      if (monitorToDelete && !isDeleting) {
         setMonitorToDelete(null);
-      } else if (isModalOpen) {
+        setDeleteError("");
+      } else if (isModalOpen && !isSaving) {
         setIsModalOpen(false);
         setEditingMonitorId(null);
         setFormData(initialFormState);
@@ -103,7 +156,7 @@ const Monitors = () => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isModalOpen, monitorToDelete]);
+  }, [isModalOpen, monitorToDelete, isSaving, isDeleting]);
 
   const operationalCount = monitors.filter(
     (monitor) => monitor.status === "Operational",
@@ -146,6 +199,10 @@ const Monitors = () => {
   };
 
   const closeModal = () => {
+    if (isSaving) {
+      return;
+    }
+
     setIsModalOpen(false);
     setEditingMonitorId(null);
     setFormData(initialFormState);
@@ -165,8 +222,12 @@ const Monitors = () => {
     }));
   };
 
-  const handleSaveMonitor = (event) => {
+  const handleSaveMonitor = async (event) => {
     event.preventDefault();
+
+    if (isSaving) {
+      return;
+    }
 
     const trimmedName = formData.name.trim();
     const trimmedEndpoint = formData.endpoint.trim();
@@ -176,54 +237,73 @@ const Monitors = () => {
       return;
     }
 
-    if (isEditMode) {
-      setMonitors((currentMonitors) =>
-        currentMonitors.map((monitor) =>
-          monitor.id === editingMonitorId
-            ? {
-                ...monitor,
-                name: trimmedName,
-                endpoint: trimmedEndpoint,
-                method: formData.method,
-                interval: formData.interval,
-              }
-            : monitor,
-        ),
+    const payload = {
+      name: trimmedName,
+      endpoint: trimmedEndpoint,
+      method: formData.method,
+      interval_minutes: parseIntervalMinutes(formData.interval),
+    };
+
+    setIsSaving(true);
+    setFormError("");
+
+    try {
+      if (isEditMode) {
+        await updateMonitor(editingMonitorId, payload);
+      } else {
+        await createMonitor(payload);
+      }
+
+      setIsModalOpen(false);
+      setEditingMonitorId(null);
+      setFormData(initialFormState);
+      await fetchMonitors();
+    } catch (err) {
+      setFormError(
+        err.response?.data?.message ||
+          (isEditMode
+            ? "Failed to update monitor. Please try again."
+            : "Failed to create monitor. Please try again."),
       );
-    } else {
-      const newMonitor = {
-        id: createMonitorId(),
-        name: trimmedName,
-        endpoint: trimmedEndpoint,
-        method: formData.method,
-        status: "Pending",
-        responseTime: "Not checked",
-        interval: formData.interval,
-      };
-
-      setMonitors((currentMonitors) => [...currentMonitors, newMonitor]);
+    } finally {
+      setIsSaving(false);
     }
-
-    closeModal();
   };
 
   const openDeleteDialog = (monitor) => {
+    setDeleteError("");
     setMonitorToDelete(monitor);
   };
 
   const closeDeleteDialog = () => {
-    setMonitorToDelete(null);
-  };
-
-  const handleConfirmDelete = () => {
-    if (!monitorToDelete) {
+    if (isDeleting) {
       return;
     }
 
-    setMonitors((currentMonitors) =>
-      currentMonitors.filter((monitor) => monitor.id !== monitorToDelete.id),
-    );
     setMonitorToDelete(null);
+    setDeleteError("");
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!monitorToDelete || isDeleting) {
+      return;
+    }
+
+    setIsDeleting(true);
+    setDeleteError("");
+
+    try {
+      await deleteMonitor(monitorToDelete.id);
+      setMonitorToDelete(null);
+      await fetchMonitors();
+    } catch (err) {
+      setDeleteError(
+        err.response?.data?.message ||
+          "Failed to delete monitor. Please try again.",
+      );
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -315,6 +395,23 @@ const Monitors = () => {
           </div>
         </div>
 
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-col justify-between gap-3 border-b border-red-500/20 bg-red-500/10 px-5 py-3 text-sm text-red-400 sm:flex-row sm:items-center"
+          >
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={fetchMonitors}
+              disabled={loading}
+              className="self-start rounded-lg border border-red-500/30 px-3 py-1.5 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:self-auto"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full min-w-[850px] text-left text-sm">
             <thead className="bg-slate-800/40 text-xs uppercase text-slate-400">
@@ -329,81 +426,123 @@ const Monitors = () => {
             </thead>
 
             <tbody className="divide-y divide-slate-800">
-              {filteredMonitors.map((monitor) => (
-                <tr
-                  key={monitor.id}
-                  className="transition-colors hover:bg-slate-800/30"
-                >
-                  <td className="px-5 py-4">
-                    <div className="flex items-center gap-3">
-                      <Globe size={19} className="shrink-0 text-blue-400" />
-                      <div>
-                        <p className="font-medium text-white">{monitor.name}</p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {monitor.endpoint}
-                        </p>
-                      </div>
-                    </div>
-                  </td>
-
-                  <td className="px-5 py-4">
-                    <span className="rounded-md bg-slate-700/60 px-2 py-1 text-xs font-medium text-slate-300">
-                      {monitor.method}
-                    </span>
-                  </td>
-
-                  <td className="px-5 py-4">
-                    <span
-                      className={`inline-flex rounded-full px-3 py-1 text-xs font-medium ${statusStyles[monitor.status]}`}
-                    >
-                      {monitor.status}
-                    </span>
-                  </td>
-
-                  <td className="px-5 py-4 text-slate-300">
-                    {monitor.responseTime}
-                  </td>
-
-                  <td className="px-5 py-4">
-                    <span className="inline-flex items-center gap-2 text-slate-300">
-                      <Clock3 size={15} className="text-slate-500" />
-                      {monitor.interval}
-                    </span>
-                  </td>
-
-                  <td className="px-5 py-4">
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(monitor)}
-                        aria-label={`Edit ${monitor.name}`}
-                        title="Edit monitor"
-                        className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-700/70 hover:text-blue-400"
-                      >
-                        <Pencil size={16} />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => openDeleteDialog(monitor)}
-                        aria-label={`Delete ${monitor.name}`}
-                        title="Delete monitor"
-                        className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-400"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-
-              {filteredMonitors.length === 0 && (
+              {loading && (
                 <tr>
                   <td
                     colSpan={6}
                     className="px-5 py-10 text-center text-slate-400"
                   >
-                    No monitors found.
+                    <span className="inline-flex items-center gap-2">
+                      <Loader2 size={16} className="animate-spin" />
+                      Loading monitors...
+                    </span>
+                  </td>
+                </tr>
+              )}
+
+              {!loading &&
+                filteredMonitors.map((monitor) => (
+                  <tr
+                    key={monitor.id}
+                    className="transition-colors hover:bg-slate-800/30"
+                  >
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <Globe size={19} className="shrink-0 text-blue-400" />
+                        <div>
+                          <p className="font-medium text-white">
+                            {monitor.name}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {monitor.endpoint}
+                          </p>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span className="rounded-md bg-slate-700/60 px-2 py-1 text-xs font-medium text-slate-300">
+                        {monitor.method}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span
+                        className={`inline-flex rounded-full px-3 py-1 text-xs font-medium ${statusStyles[monitor.status] || statusStyles.Pending}`}
+                      >
+                        {monitor.status}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-4 text-slate-300">
+                      {monitor.responseTime}
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <span className="inline-flex items-center gap-2 text-slate-300">
+                        <Clock3 size={15} className="text-slate-500" />
+                        {monitor.interval}
+                      </span>
+                    </td>
+
+                    <td className="px-5 py-4">
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(monitor)}
+                          aria-label={`Edit ${monitor.name}`}
+                          title="Edit monitor"
+                          className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-700/70 hover:text-blue-400"
+                        >
+                          <Pencil size={16} />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openDeleteDialog(monitor)}
+                          aria-label={`Delete ${monitor.name}`}
+                          title="Delete monitor"
+                          className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+
+              {!loading && !error && monitors.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-5 py-10 text-center text-slate-400"
+                  >
+                    No monitors yet. Click Add Monitor to register your first API
+                    endpoint.
+                  </td>
+                </tr>
+              )}
+
+              {!loading &&
+                monitors.length > 0 &&
+                filteredMonitors.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-5 py-10 text-center text-slate-400"
+                    >
+                      No monitors found.
+                    </td>
+                  </tr>
+                )}
+
+              {!loading && error && monitors.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-5 py-10 text-center text-slate-400"
+                  >
+                    Unable to load monitors.
                   </td>
                 </tr>
               )}
@@ -446,8 +585,9 @@ const Monitors = () => {
               <button
                 type="button"
                 onClick={closeModal}
+                disabled={isSaving}
                 aria-label="Close dialog"
-                className="rounded-lg p-2 text-slate-400 hover:bg-slate-700 hover:text-white"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <X size={20} />
               </button>
@@ -532,6 +672,12 @@ const Monitors = () => {
                     <option value="1 minute">1 minute</option>
                     <option value="5 minutes">5 minutes</option>
                     <option value="10 minutes">10 minutes</option>
+                    {!standardIntervalOptions.includes(formData.interval) &&
+                      formData.interval && (
+                        <option value={formData.interval}>
+                          {formData.interval}
+                        </option>
+                      )}
                   </select>
                 </div>
               </div>
@@ -546,16 +692,24 @@ const Monitors = () => {
                 <button
                   type="button"
                   onClick={closeModal}
-                  className="rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700"
+                  disabled={isSaving}
+                  className="rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   Cancel
                 </button>
 
                 <button
                   type="submit"
-                  className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
+                  disabled={isSaving}
+                  className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {isEditMode ? "Save Changes" : "Add Monitor"}
+                  {isSaving
+                    ? isEditMode
+                      ? "Saving..."
+                      : "Adding..."
+                    : isEditMode
+                      ? "Save Changes"
+                      : "Add Monitor"}
                 </button>
               </div>
             </form>
@@ -604,8 +758,9 @@ const Monitors = () => {
               <button
                 type="button"
                 onClick={closeDeleteDialog}
+                disabled={isDeleting}
                 aria-label="Close dialog"
-                className="rounded-lg p-2 text-slate-400 hover:bg-slate-700 hover:text-white"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <X size={20} />
               </button>
@@ -620,11 +775,18 @@ const Monitors = () => {
               </p>
             </div>
 
+            {deleteError && (
+              <p role="alert" className="mt-4 text-sm text-red-400">
+                {deleteError}
+              </p>
+            )}
+
             <div className="mt-6 flex justify-end gap-3 border-t border-slate-700 pt-5">
               <button
                 type="button"
                 onClick={closeDeleteDialog}
-                className="rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700"
+                disabled={isDeleting}
+                className="rounded-lg border border-slate-600 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 Cancel
               </button>
@@ -632,9 +794,10 @@ const Monitors = () => {
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                className="rounded-lg bg-red-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-red-500"
+                disabled={isDeleting}
+                className="rounded-lg bg-red-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Delete Monitor
+                {isDeleting ? "Deleting..." : "Delete Monitor"}
               </button>
             </div>
           </div>

@@ -1,32 +1,41 @@
-import { useLocation } from "react-router-dom";
-import { Bell, Search, User } from "lucide-react";
+
+import { useLocation, useNavigate } from 'react-router-dom'
+import { Bell, Search, LogOut } from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
 
 const pageTitles = {
-  "/dashboard": {
-    title: "Dashboard",
-    description: "Monitor your APIs in real time",
+  '/dashboard': {
+    title: 'Dashboard',
+    description: 'Monitor your APIs in real time',
   },
-  "/monitors": {
-    title: "Monitors",
-    description: "Manage and monitor your API endpoints",
+  '/monitors': {
+    title: 'Monitors',
+    description: 'Manage and monitor your API endpoints',
   },
-  "/incidents": {
-    title: "Incidents",
-    description: "Track API failures and recovery events",
+  '/incidents': {
+    title: 'Incidents',
+    description: 'Track API failures and recovery events',
   },
-  "/settings": {
-    title: "Settings",
-    description: "Manage your account preferences",
+  '/settings': {
+    title: 'Settings',
+    description: 'Manage your account preferences',
   },
-};
+}
 
 const Navbar = () => {
-  const { pathname } = useLocation();
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const { logout } = useAuth()
 
   const currentPage = pageTitles[pathname] ?? {
-    title: "API Sentinel",
-    description: "API monitoring platform",
-  };
+    title: 'API Sentinel',
+    description: 'API monitoring platform',
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login', { replace: true })
+  }
 
   return (
     <header className="flex h-20 shrink-0 items-center justify-between border-b border-slate-800 bg-[#111827] px-8">
@@ -36,7 +45,9 @@ const Navbar = () => {
           {currentPage.title}
         </h2>
 
-        <p className="text-sm text-slate-400">{currentPage.description}</p>
+        <p className="text-sm text-slate-400">
+          {currentPage.description}
+        </p>
       </div>
 
       {/* Actions */}
@@ -67,14 +78,15 @@ const Navbar = () => {
 
         <button
           type="button"
-          aria-label="User profile"
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-blue-600 transition-colors hover:bg-blue-500"
+          onClick={handleLogout}
+          className="flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:border-red-500 hover:bg-red-500/10 hover:text-red-400"
         >
-          <User size={19} className="text-white" aria-hidden="true" />
+          <LogOut size={17} aria-hidden="true" />
+          Logout
         </button>
       </div>
     </header>
-  );
-};
+  )
+}
 
-export default Navbar;
+export default Navbar
