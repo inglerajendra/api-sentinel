@@ -6,6 +6,7 @@ import pool from './config/db.js'
 import authRoutes from './routes/authRoutes.js'
 import authMiddleware from './middleware/authMiddleware.js'
 import monitorRoutes from './routes/monitorRoutes.js'
+import startMonitorScheduler from './services/monitorScheduler.js'
 
 dotenv.config()
 
@@ -49,6 +50,8 @@ const startServer = async () => {
 
 console.log('Database tables:', result.rows)
     console.log('PostgreSQL database connected successfully')
+
+    startMonitorScheduler()
 
     app.listen(PORT, () => {
       console.log(`API Sentinel server running on port ${PORT}`)

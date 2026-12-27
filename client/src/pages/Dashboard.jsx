@@ -1,3 +1,6 @@
+
+import { useEffect, useState } from "react";
+
 import {
   Activity,
   CheckCircle2,
@@ -10,38 +13,73 @@ import MonitorOverview from "../components/dashboard/MonitorOverview";
 import RecentIncidents from "../components/dashboard/RecentIncidents";
 import ResponseTimeChart from "../components/dashboard/ResponseTimeChart.jsx";
 
-const stats = [
-  {
-    title: "Total Monitors",
-    value: "24",
-    description: "All registered APIs",
-    icon: Activity,
-    color: "bg-blue-500/10 text-blue-400",
-  },
-  {
-    title: "Operational",
-    value: "21",
-    description: "Currently healthy",
-    icon: CheckCircle2,
-    color: "bg-emerald-500/10 text-emerald-400",
-  },
-  {
-    title: "Degraded",
-    value: "2",
-    description: "Needs attention",
-    icon: AlertTriangle,
-    color: "bg-amber-500/10 text-amber-400",
-  },
-  {
-    title: "Active Incidents",
-    value: "1",
-    description: "Requires investigation",
-    icon: AlertCircle,
-    color: "bg-red-500/10 text-red-400",
-  },
-];
+import api from "../services/api";
 
 const Dashboard = () => {
+  const [dashboardStats, setDashboardStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const fetchDashboardStats = async () => {
+      try {
+        const response = await api.get("/monitors/dashboard/stats");
+
+        setDashboardStats(response.data.stats);
+      } catch (error) {
+        console.error("Dashboard stats error:", error);
+
+        setError(
+          error.response?.data?.message ||
+            "Failed to load dashboard statistics."
+        );
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchDashboardStats();
+  }, []);
+
+  const stats = [
+    {
+      title: "Total Monitors",
+      value: dashboardStats
+        ? String(dashboardStats.totalMonitors)
+        : "...",
+      description: "All registered APIs",
+      icon: Activity,
+      color: "bg-blue-500/10 text-blue-400",
+    },
+    {
+      title: "Operational",
+      value: dashboardStats
+        ? String(dashboardStats.operationalMonitors)
+        : "...",
+      description: "Currently healthy",
+      icon: CheckCircle2,
+      color: "bg-emerald-500/10 text-emerald-400",
+    },
+    {
+      title: "Degraded",
+      value: dashboardStats
+        ? String(dashboardStats.degradedMonitors)
+        : "...",
+      description: "Needs attention",
+      icon: AlertTriangle,
+      color: "bg-amber-500/10 text-amber-400",
+    },
+    {
+      title: "Active Incidents",
+      value: dashboardStats
+        ? String(dashboardStats.openIncidents)
+        : "...",
+      description: "Requires investigation",
+      icon: AlertCircle,
+      color: "bg-red-500/10 text-red-400",
+    },
+  ];
+
   return (
     <div className="space-y-8">
       {/* Page Heading */}
@@ -54,6 +92,12 @@ const Dashboard = () => {
       </div>
 
       {/* Statistics */}
+      {error && (
+        <p className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          {error}
+        </p>
+      )}
+
       <section
         aria-label="API monitoring statistics"
         className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4"
